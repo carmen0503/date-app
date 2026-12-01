@@ -17,6 +17,11 @@ from datetime import datetime, timedelta
 import pandas as pd
 import streamlit as st
 
+# 組員寫好的功能
+from route import maps_link, filter_places, best_order, check_order  # 鍾欣庭：導航、篩選、排順序
+from recommendation import recommend, refresh
+from summary_templates import make_summary_image, STYLES
+
 st.set_page_config(page_title="一日約會", page_icon="📍", layout="centered")
 
 
@@ -77,8 +82,9 @@ def load_csv(filename):
 try:
     places = load_csv("places.csv")
     tasks = load_csv("tasks.csv")
+    stations = load_csv("stations.csv")  # 試算表的 Station 分頁
 except FileNotFoundError:
-    st.error("找不到 places.csv 或 tasks.csv。請從試算表匯出，放在跟 app.py 同一個資料夾。")
+    st.error("找不到 places.csv、tasks.csv 或 stations.csv。請從試算表匯出，放在跟 app.py 同一個資料夾。")
     st.stop()
 
 # 去掉範例列（id 000、task_id EX 開頭）
@@ -92,57 +98,9 @@ tasks = tasks[~tasks["task_id"].str.startswith("EX")]
 # 裡面的做法是假的，之後由負責的組員換成真的。
 # ------------------------------------------------------------
 
-# 暫代：捷運站經緯度表（鍾欣庭負責做完整的表）
-STATIONS = {
-    "中山站": (25.0527, 121.5204),
-    "大安站": (25.0330, 121.5436),
-    "忠孝復興站": (25.0416, 121.5437),
-    "國父紀念館站": (25.0413, 121.5577),
-    "市政府站": (25.0412, 121.5654),
-}
-
-
-def recommend(df, counts, conditions):
-    """【暫代｜劉思嫻】每個類別隨機挑指定數量的地點，回傳地點 id 清單。"""
-    chosen = []
-    for category, n in counts.items():
-        pool = df[df["category"] == category]
-        n = min(n, len(pool))
-        chosen += list(pool.sample(n)["id"])
-    return chosen
-
-
-def refresh(df, current_ids, index, shown_ids):
-    """【暫代｜劉思嫻】把第 index 站換成同類別、還沒推過的另一間；沒得換回傳 None。"""
-    old = df[df["id"] == current_ids[index]].iloc[0]
-    pool = df[(df["category"] == old["category"]) & (~df["id"].isin(shown_ids))]
-    if pool.empty:
-        return None
-    return pool.sample(1)["id"].iloc[0]
-
-
-def walk_minutes(place_a, place_b):
-    """【暫代｜陳映瑄】一律當作走 10 分鐘。"""
-    return 10
-
-
-def best_order(df, ids, start_station, end_station, date, start_time, end_time):
-    """【暫代｜鍾欣庭】不重新排序，只照目前順序、用 duration_min 粗算各站抵達時間。"""
-    t = datetime.strptime(start_time, "%H:%M")
-    arrive_times = []
-    for i, place_id in enumerate(ids):
-        row = df[df["id"] == place_id].iloc[0]
-        if i > 0:
-            t += timedelta(minutes=walk_minutes(None, None))
-        arrive_times.append(t.strftime("%H:%M"))
-        stay = int(row["duration_min"]) if row["duration_min"].isdigit() else 60
-        t += timedelta(minutes=stay)
-    return {"ok": True, "order": ids, "arrive_times": arrive_times}
-
-
-def maps_link(start_station, df, ids, end_station):
-    """【暫代｜鍾欣庭】先回傳 Google Maps 首頁。"""
-    return "https://www.google.com/maps"
+# 捷運站經緯度表：讀試算表的 Station 分頁（鍾欣庭負責維護）
+# 做成 {"大安站": (緯度, 經度), ...} 的樣子，之後用站名就能查到位置
+STATIONS = {row["name"]: (float(row["lat"]), float(row["lng"])) for _, row in stations.iterrows()}
 
 
 def draw_task(tasks_df, place_id, category, who):
@@ -175,6 +133,8 @@ def init_state():
         "task_of": {},          # 每個地點抽到的題目
         "done": {},             # 每個地點的任務有沒有完成
         "photos": {},           # 每個地點上傳的照片
+        "candidates": None,     # filter_places 篩出來的候選地點
+        "notice": "",           # 要提醒使用者的話
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -241,8 +201,9 @@ def page_conditions():
             f'<p style="margin:6px 0 0;font-size:15px;color:{GRAY}">選好條件，幫你排好一整天的路線和小任務。</p>')
 
     # 手機上一行放不下兩個下拉選單，所以起點、終點上下排
-    start = st.selectbox("起點捷運站", list(STATIONS))
-    end = st.selectbox("終點捷運站", list(STATIONS), index=len(STATIONS) - 1)
+    names = list(STATIONS)
+    start = st.selectbox("起點捷運站", names, index=names.index("大安站") if "大安站" in names else 0)
+    end = st.selectbox("終點捷運站", names, index=names.index("市政府站") if "市政府站" in names else 0)
     date = st.date_input("日期")
 
     times = [f"{h:02d}:00" for h in range(9, 23)]
@@ -275,10 +236,19 @@ def page_conditions():
             "start_time": start_time, "end_time": end_time,
             "who": who, "theme": theme, "counts": counts,
         }
-        plan = recommend(places, counts, st.session_state.conditions)
+        # 先用 filter_places 篩出候選，推薦和刷新都只從候選裡挑
+        candidates = filter_places(places, who, theme, list(counts), start, end)
+        st.session_state.candidates = candidates
+        with st.spinner("正在尋找合適的行程…"):
+            plan = recommend(candidates, counts, st.session_state.conditions)
+        if not plan:
+            st.warning("目前找不到符合站數和時間的行程。請試著減少站數、延長時間或更換捷運站。")
+            return
+        st.session_state.notice = ""
         st.session_state.plan = plan
         st.session_state.shown = list(plan)
         st.session_state.task_of, st.session_state.done, st.session_state.photos = {}, {}, {}
+        st.session_state.pop("summary_note", None)
         go("行程")
     st.html(f'<div style="text-align:center;font-size:12px;color:{GRAY}">目前收錄：中山區、大安區、信義區</div>')
 
@@ -291,10 +261,17 @@ def page_route():
     st.html('<h1 style="margin:0;font-size:26px">你們的約會行程</h1>')
     chips([c["who"], c["theme"], f"{c['start']} → {c['end']}", f"{c['start_time']}–{c['end_time']}"])
 
-    result = best_order(places, plan, c["start"], c["end"], c["date"], c["start_time"], c["end_time"])
+    # 照目前的順序（使用者可能手動上下移過）計算時間，並檢查有沒有違規
+    result = check_order(places, plan, c["start"], c["end"], c["date"], c["start_time"], c["end_time"])
+    if st.session_state.notice:
+        st.info(st.session_state.notice)
+    # 依實際選中的地點提示是否放寬原始條件。
+    relaxed = [r["name"] for _, r in places[places["id"].isin(plan)].iterrows()
+               if c["who"] not in r["suitable_for"].split("|") or c["theme"] not in r["themes"].split("|")]
+    if relaxed:
+        st.caption("部分地點放寬了對象或主題條件：" + "、".join(relaxed))
     if not result["ok"]:
-        st.warning(result["reason"])
-        return
+        st.warning("這個順序有問題：" + result["reason"])
     rows = [place(pid) for pid in plan]
     arrive = result["arrive_times"]
 
@@ -305,16 +282,23 @@ def page_route():
     if not points.empty:
         st.map(points, height=220, color=ORANGE, size=60)
 
-    walks = [walk_minutes(rows[i], rows[i + 1]) for i in range(len(rows) - 1)]
-    last_stay = int(rows[-1]["duration_min"]) if rows[-1]["duration_min"].isdigit() else 60
+    walks = result["walks"]  # 起點站→第1站、第1站→第2站…、最後一站→終點站
     stat_boxes([("地點", f"{len(rows)} 站"),
-                ("總步行", f"約 {sum(walks)} 分鐘"),
-                ("結束", add_minutes(arrive[-1], last_stay))])
+                ("總步行", f"約 {result['total_walk']} 分鐘"),
+                ("到終點站", result["end_arrive"])])
+
+    def walk_line(text):
+        st.html(f'<div style="margin-left:20px;padding:2px 0 2px 14px;border-left:2px dashed #D9D3CE;'
+                f'font-size:12px;color:{GRAY}">{text}</div>')
+
+    walk_line(f"從{c['start']}步行約 {walks[0]} 分鐘")
 
     # 每一站：卡片 + 下方三個按鈕；兩站之間顯示步行時間
     for i, row in enumerate(rows):
         with st.container(border=True):
             note = f"停留 {row['duration_min']} 分鐘"
+            if result["waits"][i]:
+                note += f" · 先等 {result['waits'][i]} 分鐘（用餐時段）"
             if row["min_charge"]:
                 note += f" · 低消 {row['min_charge']}"
             st.html(
@@ -325,14 +309,27 @@ def page_route():
                 f'<div style="font-size:13px;color:{GRAY};margin-top:2px">{note}</div>'
             )
             with st.container(horizontal=True):
-                if st.button("刷新", key=f"refresh{i}"):
-                    new_id = refresh(places, plan, i, st.session_state.shown)
+                if st.button("刷新", key=f"refresh{i}",
+                             disabled=bool(st.session_state.done.get(plan[i]) or plan[i] in st.session_state.photos)):
+                    with st.spinner("正在尋找替代地點…"):
+                        new_id = refresh(st.session_state.candidates, plan, i, st.session_state.shown, c)
                     if new_id is None:
-                        st.toast("附近沒有更多同類型的選項了")
+                        st.toast("沒有其他可排入行程且未推薦過的同類型地點")
                     else:
-                        plan[i] = new_id
-                        st.session_state.shown.append(new_id)
-                        st.rerun()
+                        old_id = plan[i]
+                        trial = list(plan)
+                        trial[i] = new_id
+                        # 換了一間，重新排最佳順序；成功後才更新原行程。
+                        new_result = best_order(places, trial, c["start"], c["end"], c["date"],
+                                                c["start_time"], c["end_time"])
+                        if new_result["ok"]:
+                            st.session_state.plan = new_result["order"]
+                            st.session_state.shown.append(new_id)
+                            for key in ("task_of", "done", "photos"):
+                                st.session_state[key].pop(old_id, None)
+                            st.rerun()
+                        else:
+                            st.toast("這個替代地點無法排入行程")
                 if st.button("上移", key=f"up{i}", disabled=i == 0):
                     plan[i - 1], plan[i] = plan[i], plan[i - 1]
                     st.rerun()
@@ -340,9 +337,23 @@ def page_route():
                     plan[i + 1], plan[i] = plan[i], plan[i + 1]
                     st.rerun()
         if i < len(rows) - 1:
-            st.html(f'<div style="margin-left:20px;padding:2px 0 2px 14px;border-left:2px dashed #D9D3CE;'
-                    f'font-size:12px;color:{GRAY}">步行 {walks[i]} 分鐘</div>')
+            walk_line(f"步行約 {walks[i + 1]} 分鐘")
+        else:
+            walk_line(f"步行約 {walks[i + 1]} 分鐘到{c['end']}")
 
+    if st.button("整組重新推薦", width="stretch"):
+        if any(st.session_state.done.get(pid) or pid in st.session_state.photos for pid in plan):
+            st.warning("已經有任務或照片紀錄，為保留紀錄，請使用單站刷新或重新選擇。")
+        else:
+            with st.spinner("正在重新推薦…"):
+                new_plan = recommend(st.session_state.candidates, c["counts"], c, shown_ids=plan)
+            if new_plan:
+                st.session_state.plan = new_plan
+                st.session_state.shown = list(dict.fromkeys(st.session_state.shown + new_plan))
+                st.session_state.task_of = {pid: task for pid, task in st.session_state.task_of.items() if pid in new_plan}
+                st.rerun()
+            else:
+                st.toast("暫時找不到另一組合格行程，保留目前的行程。")
     if st.button("開始約會任務", type="primary", width="stretch"):
         go("任務")
     st.link_button("用 Google Maps 開啟整條路線", maps_link(c["start"], places, plan, c["end"]),
@@ -412,37 +423,27 @@ def page_tasks():
 def page_summary():
     c = st.session_state.conditions
     plan = st.session_state.plan
-    rows = [place(pid) for pid in plan]
-    st.html('<h1 style="margin:0;font-size:22px">今日總結</h1>')
-
-    with st.container(border=True):
-        st.html(f'<div style="font-size:13px;color:{ORANGE_DARK};font-weight:500">'
-                f'{c["date"].replace("-", ".")} · {c["start"]} → {c["end"]}</div>'
-                f'<div style="font-size:22px;font-weight:700">我們的{c["theme"]}約會</div>')
-
-        photos = [st.session_state.photos[pid] for pid in plan if pid in st.session_state.photos]
-        if photos:
-            with st.container(horizontal=True):
-                for p in photos:
-                    st.image(p, width=170)
-        else:
-            st.html(f'<div style="height:100px;border-radius:12px;background:#EDE8E3;display:flex;'
-                    f'align-items:center;justify-content:center;font-size:13px;color:{GRAY}">今天還沒有上傳照片</div>')
-
-        done_count = sum(st.session_state.done.get(pid, False) for pid in plan)
-        stat_boxes([("地點", f"{len(plan)} 個"), ("任務完成", f"{done_count} / {len(plan)}")])
-
-        arrive = best_order(places, plan, c["start"], c["end"], c["date"],
-                            c["start_time"], c["end_time"])["arrive_times"]
-        lines = "".join(
-            f'<div style="display:flex;gap:12px;padding:4px 0"><span style="width:44px;font-size:13px;'
-            f'font-weight:700;color:{GRAY}">{t}</span><span style="font-size:14px">{r["name"]}</span></div>'
-            for t, r in zip(arrive, rows)
-        )
-        st.html(f'<div style="border-top:1px solid #EFEAE5;padding-top:8px">{lines}</div>')
-
-    # 劉思嫻的 make_summary_image 完成後，在這裡產生圖片並接上下載按鈕
-    st.button("下載總結圖（尚未完成）", type="primary", disabled=True, width="stretch")
+    if st.button("‹ 回到任務", type="tertiary"):
+        go("任務")
+    st.html('<h1 style="margin:0;font-size:26px">今日總結</h1>')
+    style = STYLES[c["who"]]
+    st.caption(f"已依照約會對象套用{c['who']}版回饋圖")
+    note = st.text_area(style["note"], max_chars=100, key="summary_note",
+                        placeholder="寫下一句想留下的回憶（選填）")
+    # 沿用行程目前順序；不把計畫時間當作實際抵達時間。
+    result = check_order(places, plan, c["start"], c["end"], c["date"],
+                         c["start_time"], c["end_time"])
+    stops = [{"id": pid, "name": place(pid)["name"], "time": t}
+             for pid, t in zip(plan, result["arrive_times"])]
+    try:
+        png = make_summary_image(c, stops, st.session_state.photos, st.session_state.done, note)
+    except RuntimeError as exc:
+        st.error(str(exc))
+    else:
+        st.image(png, width="stretch")
+        st.download_button("下載今日總結圖", data=png,
+                           file_name=f"date-{c['date']}-{c['who']}.png",
+                           mime="image/png", type="primary", width="stretch")
     if st.button("再排一次約會", width="stretch"):
         go("選條件")
 
