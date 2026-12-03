@@ -435,7 +435,7 @@ def page_summary():
                          c["start_time"], c["end_time"])
     stops = [{"id": pid, "name": place(pid)["name"], "time": t}
              for pid, t in zip(plan, result["arrive_times"])]
-     target = {"朋友": 3, "情侶": 6, "家人": 5}[c["who"]]
+    target = {"朋友": 3, "情侶": 6, "家人": 5}[c["who"]]
     uploaded = sum(
         bool(st.session_state.photos.get(pid))
         for pid in plan
