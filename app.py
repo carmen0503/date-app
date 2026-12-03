@@ -435,8 +435,42 @@ def page_summary():
                          c["start_time"], c["end_time"])
     stops = [{"id": pid, "name": place(pid)["name"], "time": t}
              for pid, t in zip(plan, result["arrive_times"])]
+     target = {"朋友": 3, "情侶": 6, "家人": 5}[c["who"]]
+    uploaded = sum(
+        bool(st.session_state.photos.get(pid))
+        for pid in plan
+    )
+    remaining = max(0, target - uploaded)
+
+    st.markdown("### 今日回憶照片")
+    st.caption(f"此版型建議上傳 {target} 張照片")
+    
+    extra_photos = []
+    if remaining > 0:
+        extra_photos = st.file_uploader(
+            f"還可以補充 {remaining} 張照片（選填）",
+            type=["jpg", "jpeg", "png"],
+            accept_multiple_files=True,
+            key="summary_extra_photos"
+        ) or []
+        extra_photos = extra_photos[:remaining]
+
+    total = min(target, uploaded + len(extra_photos))
+    st.progress(total / target)
+    st.caption(f"已收集 {total} / {target} 張照片")
+
+    if total < target:
+        st.info(f"剩餘 {target - total} 個相框將自動使用原始範本素材。")
+    else:
+        st.success("已收集足夠的照片！")
+
     try:
-        png = make_summary_image(c, stops, st.session_state.photos, st.session_state.done, note)
+        png = make_summary_image(
+            c, stops, st.session_state.photos,
+            st.session_state.done, note,
+            extra_photos=extra_photos
+        )
+
     except RuntimeError as exc:
         st.error(str(exc))
     else:

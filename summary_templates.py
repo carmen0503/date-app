@@ -106,7 +106,7 @@ def friend(c, photos, route, count, note, date_str, month):
     # Three visible photo areas: main Polaroid and two small pocket photos.
     slots=[[(542,909),(714,938),(676,1146),(504,1118)],[(187,936),(264,914),(279,948),(198,970)],[(235,941),(323,939),(325,971),(237,981)]]
     exclusions=[[], [[(150,945),(220,934),(244,982),(190,1000),(145,986)]], [[(150,945),(221,936),(252,991),(190,1001),(145,987)],[(160,987),(350,968),(350,1100),(160,1100)]]]
-    for i,q in enumerate(slots): poly_paste(im,photos[i] if i<len(photos) else None,q,exclusions[i])
+    for i,q in enumerate(slots[:len(photos)]): poly_paste(im,photos[i],q,exclusions[i])
     # For >3 photos, use all remaining as a compact contact strip in the main photo area.
     if len(photos)>3:
         tile=Image.new('RGB',(500,620),'white'); n=len(photos)-2; hh=(620-5*(n-1))//n
@@ -132,7 +132,7 @@ def couple(c,photos,route,count,note,date_str):
     texture_patch(im,(806,1137,931,1260),(837,1030,930,1143),6)
     # White browser-like windows remain fixed, including magnets and numbering.
     slots=[(115,249,336,469),(358,99,578,319),(600,249,820,469),(115,860,336,1083),(600,854,820,1075),(358,973,579,1193)]
-    for i,(x,y,r,b) in enumerate(slots):
+    for i,(x,y,r,b) in enumerate(slots[:len(photos)]):
         tile=Image.new('RGB',(r-x,b-y),'white')
         if i<len(photos):
             p=ImageOps.contain(photos[i],(r-x-16,b-y-16),Image.Resampling.LANCZOS)
@@ -154,7 +154,7 @@ def family(c,photos,route,count,note,date_str):
     # Restore from original wherever a green magnet crosses the photograph.
     original=im.copy(); m=Image.new('L',im.size); md=ImageDraw.Draw(m)
     for x,y,r in [(335,266,39),(683,333,39),(330,724,39),(706,719,39),(499,522,40)]: md.ellipse((x-r,y-r,x+r,y+r),fill=255)
-    for i,q in enumerate(slots): poly_paste(im,photos[i] if i<len(photos) else None,q,excluded[i])
+    for i,q in enumerate(slots[:len(photos)]): poly_paste(im,photos[i],q,excluded[i])
     im.paste(original,(0,0),m)
     # Replace only existing printed text on the colored notes, leaving the notes and icons in place.
     card(im,(151,566,337,646),'#9ecfd8',date_str+'\n'+c.get('start_time','')+'–'+c.get('end_time','')+'\n任務 '+count,18,'#304449')
@@ -164,11 +164,16 @@ def family(c,photos,route,count,note,date_str):
     texture_patch(im,(850,1154,969,1270),(69,1064,188,1180),6)
     return im.crop((37,22,983,1282))
 
-def make_summary_image(conditions, stops, photos, done, note=''):
+PHOTO_TARGETS = {'朋友': 3, '情侶': 6, '家人': 5}
+
+def make_summary_image(conditions, stops, photos, done, note='', extra_photos=None):
     who=conditions.get('who','朋友')
     images=[]
     for stop in stops:
         p=load_photo(photos.get(stop['id']))
+        if p is not None: images.append(p)
+    for raw in (extra_photos or []):
+        p=load_photo(raw)
         if p is not None: images.append(p)
     route=' → '.join(str(s.get('name','')) for s in stops)
     count=f"{sum(bool(done.get(s['id'])) for s in stops)}/{len(stops)}"
