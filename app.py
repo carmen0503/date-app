@@ -21,6 +21,7 @@ import streamlit as st
 from route import maps_link, filter_places, best_order, check_order  # 鍾欣庭：導航、篩選、排順序
 from recommendation import recommend, refresh
 from summary_templates import make_summary_image, STYLES
+from task import draw_task, check_answer
 
 st.set_page_config(page_title="一日約會", page_icon="📍", layout="centered")
 
@@ -103,20 +104,7 @@ tasks = tasks[~tasks["task_id"].str.startswith("EX")]
 STATIONS = {row["name"]: (float(row["lat"]), float(row["lng"])) for _, row in stations.iterrows()}
 
 
-def draw_task(tasks_df, place_id, category, who):
-    """【暫代｜陳映瑄】先找這個地點的專屬題，沒有就找同類別的題，再沒有就給一題預設。"""
-    pool = tasks_df[tasks_df["scope"] == place_id]
-    if pool.empty:
-        pool = tasks_df[tasks_df["scope"] == category]
-    if pool.empty:
-        return {"type": "開放", "question": "在這裡拍一張兩人合照", "answer": ""}
-    row = pool.sample(1).iloc[0]
-    return {"type": row["type"], "question": row["question"], "answer": row["answer"]}
 
-
-def check_answer(user_answer, answer):
-    """【暫代｜陳映瑄】回答跟 answer 欄任一種寫法完全一樣就算對。"""
-    return user_answer.strip() in answer.split("|")
 
 
 # ------------------------------------------------------------
