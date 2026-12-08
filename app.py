@@ -346,6 +346,9 @@ def page_route():
         go("任務")
     st.link_button("用 Google Maps 開啟整條路線", maps_link(c["start"], places, plan, c["end"]),
                    width="stretch")
+    if len(plan) >= 5:
+        # 手機版 Google Maps 一條路線最多 3 個中途點，5 站時會塞不下
+        st.caption("站數較多，手機版 Google Maps 可能無法顯示全部地點，到了每一站請再確認下一站的位置。")
 
 
 def page_tasks():

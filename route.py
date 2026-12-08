@@ -49,8 +49,11 @@ def maps_link(start_station, df, ids, end_station):
 
     # 2. 決定起點、終點、中途點
     #    完整路線：起點站 → 每一站 → 終點站
-    origin = STATION_POS[start_station]
-    destination = STATION_POS[end_station]
+    #    捷運站用「捷運○○站」站名，不用經緯度：
+    #    用經緯度的話 Google 會顯示旁邊店家的名字（例如大安站變成某家手機殼店），
+    #    捷運站名不會撞名，Google 找得到，畫面上也會顯示站名
+    origin = "捷運" + start_station
+    destination = "捷運" + end_station
     waypoints = stops
 
     #    手機最多 3 個中途點：站數太多時，終點改成最後一站，
