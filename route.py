@@ -4,6 +4,7 @@
 # ============================================================
 
 import math
+import re
 from datetime import datetime, timedelta
 from itertools import permutations
 from urllib.parse import urlencode
@@ -29,6 +30,23 @@ DEFAULT_STAY_OTHER = 60
 MAX_WAYPOINTS_MOBILE = 3
 
 
+def _maps_text(row):
+    """把一個地點變成給 Google Maps 搜尋的文字。
+
+    優先用「店名 + 地址」：例如「心潮飯店（微風信義） 臺北市信義區忠孝東路五段68號」。
+    用經緯度的話位置雖然對，但 Google 會顯示旁邊別家店的名字，使用者看不懂要去哪。
+    地址去掉樓層和括號裡的說明，Google 比較容易找到。
+    沒有地址才用經緯度，兩個都沒有就只用店名。
+    """
+    address = re.sub(r"（.*?）|\(.*?\)", "", str(row["address"])).strip()
+    address = re.sub(r"(\d+樓|B\d+).*$", "", address).strip()
+    if address:
+        return f'{row["name"]} {address}'
+    if row["lat"] and row["lng"]:
+        return f'{row["lat"]},{row["lng"]}'
+    return row["name"]
+
+
 def maps_link(start_station, df, ids, end_station):
     """產生 Google Maps 步行導航網址。
 
@@ -37,15 +55,8 @@ def maps_link(start_station, df, ids, end_station):
     ids：排好順序的地點 id 清單，例如 ["086", "112", "145"]
     回傳：一串網址（文字）
     """
-    # 1. 依照順序，把每一站換成「緯度,經度」
-    stops = []
-    for place_id in ids:
-        row = df[df["id"] == place_id].iloc[0]
-        if row["lat"] and row["lng"]:
-            stops.append(f'{row["lat"]},{row["lng"]}')
-        else:
-            # 沒填經緯度的地點，改用店名讓 Google 自己找
-            stops.append(row["name"])
+    # 1. 依照順序，把每一站換成 Google 搜得到的文字
+    stops = [_maps_text(df[df["id"] == place_id].iloc[0]) for place_id in ids]
 
     # 2. 決定起點、終點、中途點
     #    完整路線：起點站 → 每一站 → 終點站
