@@ -85,6 +85,37 @@ def maps_link(start_station, df, ids, end_station):
     return "https://www.google.com/maps/dir/?" + urlencode(params)
 
 
+def _url(points):
+    """依序的地點文字（至少 2 個）→ 一個 Google Maps 步行導航網址。"""
+    params = {"api": 1, "origin": points[0], "destination": points[-1], "travelmode": "walking"}
+    if len(points) > 2:
+        params["waypoints"] = "|".join(points[1:-1])
+    return "https://www.google.com/maps/dir/?" + urlencode(params)
+
+
+def maps_links(start_station, df, ids, end_station):
+    """跟 maps_link 一樣，但站數多時拆成幾段，整條路線（含終點站）都不會漏。
+
+    手機一個網址最多 3 個中途點 = 起點 + 3 + 終點，共 5 個點。
+    超過就拆段，上一段的終點是下一段的起點。
+    例：1～3 站 → 1 段；4～5 站 → 2 段。
+    回傳：[(按鈕文字, 網址), ...]
+    """
+    stops = [_maps_text(df[df["id"] == place_id].iloc[0]) for place_id in ids]
+    points = ["捷運" + start_station] + stops + ["捷運" + end_station]
+    names = [start_station] + [f"第 {n} 站" for n in range(1, len(ids) + 1)] + [end_station]
+
+    size = MAX_WAYPOINTS_MOBILE + 2  # 一段最多幾個點
+    if len(points) <= size:
+        return [("用 Google Maps 開啟整條路線", _url(points))]
+    links, i, n = [], 0, 1
+    while i < len(points) - 1:
+        j = min(i + size - 1, len(points) - 1)
+        links.append((f"導航第 {n} 段：{names[i]} → {names[j]}", _url(points[i:j + 1])))
+        i, n = j, n + 1
+    return links
+
+
 def distance_km(lat1, lng1, lat2, lng2):
     """兩個經緯度之間的直線距離（公里），用 haversine 公式。
     陳映瑄的 walk_minutes 也會用到，跟她講好共用這一個。"""
@@ -113,7 +144,10 @@ def filter_places(df, who, theme, categories, start_station, end_station):
         relaxed：這筆是在哪個條件下選進來的（"" = 全部符合、"主題" = 放寬主題、"主題+對象" = 兩個都放寬）
     """
     # 1. 沒有經緯度的地點沒辦法算距離，先拿掉
-    data = df[(df["lat"] != "") & (df["lng"] != "")].copy()
+    #    （「找不到資料」之類不是數字的也算沒有，避免 float() 出錯）
+    has_pos = pd.to_numeric(df["lat"], errors="coerce").notna() & \
+        pd.to_numeric(df["lng"], errors="coerce").notna()
+    data = df[has_pos].copy()
 
     # 2. 算每個地點離起點、終點多遠，取比較近的那個
     s_lat, s_lng = map(float, STATION_POS[start_station].split(","))
