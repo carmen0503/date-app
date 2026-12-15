@@ -289,6 +289,15 @@ def page_route():
         st.html(f'<div style="margin-left:20px;padding:2px 0 2px 14px;border-left:2px dashed #D9D3CE;'
                 f'font-size:12px;color:{GRAY}">{text}</div>')
 
+    # 出發前提醒：試算表 reminder 欄有寫的地點，排進行程後一定要讓使用者看到
+    reminders = [(i + 1, row["name"], str(row.get("reminder", "")).strip())
+                 for i, row in enumerate(rows)]
+    reminders = [r for r in reminders if r[2]]
+    if reminders:
+        st.warning("**出發前請注意**\n\n" +
+                   "\n".join(f"- 第 {n} 站 {name}：{text}" for n, name, text in reminders),
+                   icon="⚠️")
+
     walk_line(f"從{c['start']}步行約 {walks[0]} 分鐘")
 
     # 每一站：卡片 + 下方三個按鈕；兩站之間顯示步行時間
@@ -299,6 +308,10 @@ def page_route():
                 note += f" · 先等 {result['waits'][i]} 分鐘（用餐時段）"
             if row["min_charge"]:
                 note += f" · 低消 {row['min_charge']}"
+            reminder = str(row.get("reminder", "")).strip()
+            if reminder:
+                note += (f'<div style="margin-top:6px;padding:6px 10px;border-radius:8px;'
+                         f'background:#FFF4E5;color:#9A4A00;font-size:13px">⚠️ {reminder}</div>')
             st.html(
                 f'<div style="display:flex;align-items:center;gap:8px">{stop_badge(i + 1)}'
                 f'<span style="font-size:15px;font-weight:700">{arrive[i]}</span>'
