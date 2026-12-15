@@ -84,6 +84,12 @@ def is_open(place, date, time):
                 rule
             )
 
+            # 特殊公休日，例如每月最後一個星期二（再過 7 天就到下個月）
+            last = re.fullmatch(r"每月最後一個?星期([一二三四五六日])", rule)
+            if last and day == last.group(1):
+                if (day_date + timedelta(days=7)).month != day_date.month:
+                    return True
+
             if match:
                 numbers = {
                     "一": 1, "二": 2, "三": 3,
@@ -134,37 +140,59 @@ def is_open(place, date, time):
 
     yesterday = current_date - timedelta(days=1)
 
-    # 逐一檢查營業時段
-    for period in hours.split("|"):
+    # 找出某一天適用的營業時段
+    # 支援三種寫法（可以混用，用 | 隔開）：
+    #   10:00-19:00                              每天都一樣
+    #   星期二、三、四、五13:00-16:30|星期六09:30-16:30   只有列出的星期
+    #   星期一、二、日11:30-19:40|其他日子11:30-21:30     「其他」= 沒列出的星期
+    weekdays = ["一", "二", "三", "四", "五", "六", "日"]
 
-        try:
-            start, end = period.split("-")
+    def periods_on(day_date):
+        day = weekdays[day_date.weekday()]
+        every, listed, others, named = [], [], [], set()
 
-            opening = to_minutes(start)
-            closing = to_minutes(end)
+        for segment in hours.split("|"):
+            segment = "".join(segment.split())  # 去掉空白、tab、換行
+            match = re.fullmatch(r"(.*?)(\d{1,2}:\d{2})-(\d{1,2}:\d{2})", segment)
+            if not match:
+                continue
+            prefix = match.group(1)
+            try:
+                period = (to_minutes(match.group(2)), to_minutes(match.group(3)))
+            except ValueError:
+                continue
 
-        except (ValueError, TypeError):
-            continue
+            if not prefix:
+                every.append(period)
+            elif "其他" in prefix:
+                others.append(period)
+            else:
+                days = {d for d in prefix.replace("天", "日") if d in weekdays}
+                named |= days
+                if day in days:
+                    listed.append(period)
+
+        return every + listed + (others if day not in named else [])
+
+    # 今天的時段
+    for opening, closing in periods_on(current_date):
 
         # 一般營業時間
         if opening < closing:
-
             if not is_closed(current_date):
                 if opening <= arrival < closing:
                     return True
 
-        # 跨午夜營業時間
+        # 跨午夜營業時間：當天開門後至午夜
         elif closing < opening:
-
-            # 當天開門後至午夜
             if not is_closed(current_date):
                 if arrival >= opening:
                     return True
 
-            # 前一天營業延續至今天凌晨
-            if not is_closed(yesterday):
-                if arrival < closing:
-                    return True
+    # 前一天的跨午夜時段延續到今天凌晨
+    for opening, closing in periods_on(yesterday):
+        if closing < opening and not is_closed(yesterday):
+            if arrival < closing:
+                return True
 
     return False
-

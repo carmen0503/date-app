@@ -18,7 +18,7 @@ import pandas as pd
 import streamlit as st
 
 # 組員寫好的功能
-from route import maps_link, filter_places, best_order, check_order  # 鍾欣庭：導航、篩選、排順序
+from route import maps_links, filter_places, best_order, check_order  # 鍾欣庭：導航、篩選、排順序
 from recommendation import recommend, refresh
 from summary_templates import make_summary_image, STYLES
 from task import draw_task, check_answer
@@ -73,11 +73,21 @@ button[data-variant="pills"][data-selected="true"] * {{ color: #FFFFFF !importan
 # places.csv、tasks.csv：從試算表的 places、tasks 分頁
 # 「檔案 → 下載 → 逗號分隔值」匯出，放在跟 app.py 同一個資料夾
 # ------------------------------------------------------------
+MISSING = "找不到資料"  # 試算表裡查不到資料的格子會寫這個
+
+
 @st.cache_data  # 只讀一次，之後重新整理頁面不會一直重讀
 def load_csv(filename):
     # dtype=str：全部先當文字讀，避免 id 的 001 變成數字 1
     df = pd.read_csv(filename, dtype=str)
-    return df.fillna("")  # 空白格子換成空字串，比較好處理
+    df = df.fillna("")  # 空白格子換成空字串，比較好處理
+    # 「找不到資料」一律當成空白：經緯度空白的地點不排，營業時間空白的地點 is_open 會回傳 False
+    df = df.replace(MISSING, "")
+    # 經緯度不是數字的（打錯字、多了空白以外的文字）也當成空白，避免 float() 讓整個網站當掉
+    for col in ("lat", "lng"):
+        if col in df.columns:
+            df.loc[pd.to_numeric(df[col], errors="coerce").isna(), col] = ""
+    return df
 
 
 try:
@@ -344,11 +354,12 @@ def page_route():
                 st.toast("暫時找不到另一組合格行程，保留目前的行程。")
     if st.button("開始約會任務", type="primary", width="stretch"):
         go("任務")
-    st.link_button("用 Google Maps 開啟整條路線", maps_link(c["start"], places, plan, c["end"]),
-                   width="stretch")
-    if len(plan) >= 5:
-        # 手機版 Google Maps 一條路線最多 3 個中途點，5 站時會塞不下
-        st.caption("站數較多，手機版 Google Maps 可能無法顯示全部地點，到了每一站請再確認下一站的位置。")
+    # 手機版 Google Maps 一個網址最多 3 個中途點，站數多時自動拆成兩段，每段一個按鈕
+    links = maps_links(c["start"], places, plan, c["end"])
+    if len(links) > 1:
+        st.caption("站數較多，導航分成兩段：走完第 1 段再按第 2 段。")
+    for label, url in links:
+        st.link_button(label, url, width="stretch")
 
 
 def page_tasks():
