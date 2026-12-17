@@ -17,11 +17,11 @@ _stations = pd.read_csv("stations.csv", dtype=str)
 STATION_POS = {row["name"]: f'{row["lat"]},{row["lng"]}' for _, row in _stations.iterrows()}
 
 # 篩選規則（企劃書）
-NEAR_KM = 2.0      # 地點要離起點或終點直線 2 公里內
+NEAR_KM = 3.0      # 地點要離起點或終點直線 3 公里內（原本 2 公里，太嚴會常常排不出行程）
 MIN_CANDIDATES = 3  # 每個類別至少要有 3 個候選，不夠就放寬條件
 
 # 排順序的規則（企劃書）
-MAX_LEG_KM = 1.5                                 # 相鄰兩站直線不能超過 1.5 公里
+MAX_LEG_KM = 2.5                                 # 相鄰兩站直線不能超過 2.5 公里（原本 1.5 公里，太嚴會常常排不出行程）
 MEAL_WINDOWS = [("11:00", "14:00"), ("17:00", "20:00")]  # 餐廳要在這兩個時段抵達
 DEFAULT_STAY = {"餐廳": 90}                      # 沒填 duration_min 時的預設停留時間
 DEFAULT_STAY_OTHER = 60
@@ -250,7 +250,7 @@ def check_order(df, ids, start_station, end_station, date, start_time, end_time)
         walks.append(w)
         t += w
 
-        # 相鄰兩站（不含捷運站）不能超過 1.5 公里
+        # 相鄰兩站（不含捷運站）不能超過 MAX_LEG_KM 公里
         if i > 0:
             km = distance_km(float(prev["lat"]), float(prev["lng"]), float(row["lat"]), float(row["lng"]))
             if km > MAX_LEG_KM:
